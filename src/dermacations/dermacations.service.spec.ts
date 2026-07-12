@@ -1,96 +1,90 @@
-import { ConflictException } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
+import { DermacationsService } from './dermacations.service';
+import { GeometryService } from './geometry/geometry.services';
 import {
   demarcationRepository,
+  Demarcation,
   DemarcationRepository,
 } from './reositories/demarcation.repository';
-import { GeometryService } from './geometry/geometry.services';
-import { DermacationsService } from './dermacations.service';
 
 describe('DermacationsService', () => {
   let service: DermacationsService;
+  let repository: jest.Mocked<DemarcationRepository>;
+  let geometry: jest.Mocked<Pick<GeometryService, 'overlap'>>;
 
-  const repositoryMock: jest.Mocked<DemarcationRepository> = {
-    findAll: jest.fn(),
-    create: jest.fn(),
+  const dto = {
+    name: 'North Zone',
+    coordinates: [
+      { lat: 0, lng: 0 },
+      { lat: 0, lng: 1 },
+      { lat: 1, lng: 0 },
+    ],
   };
-
-  const geometryServiceMock = {
-    overlaps: jest.fn(),
+  const demarcation: Demarcation = {
+    id: 'demarcation-1',
+    ...dto,
+    createdAt: new Date('2026-07-12T12:00:00.000Z'),
   };
 
   beforeEach(async () => {
-    jest.clearAllMocks();
+    repository = {
+      findAll: jest.fn(),
+      findById: jest.fn(),
+      create: jest.fn(),
+    };
+    geometry = { overlap: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
       providers: [
         DermacationsService,
-        {
-          provide: demarcationRepository,
-          useValue: repositoryMock,
-        },
-        {
-          provide: GeometryService,
-          useValue: geometryServiceMock,
-        },
+        { provide: demarcationRepository, useValue: repository },
+        { provide: GeometryService, useValue: geometry },
       ],
     }).compile();
 
     service = moduleRef.get(DermacationsService);
   });
 
-  it('should create a demarcation when there is no overlap', async () => {
-    const dto = {
-      name: 'North Zone',
-      coordinates: [
-        { lat: -5.52, lng: -47.48 },
-        { lat: -5.53, lng: -47.49 },
-        { lat: -5.54, lng: -47.47 },
-      ],
-    };
-
-    repositoryMock.findAll.mockResolvedValue([]);
-    repositoryMock.create.mockResolvedValue({
-      id: 'demarcation-1',
-      name: dto.name,
-      coordinates: dto.coordinates,
-      createdAt: new Date(),
+  it('creates a demarcation when it does not overlap existing ones', async () => {
+    repository.findAll.mockResolvedValue([demarcation]);
+    geometry.overlap.mockReturnValue(false);
+    repository.create.mockResolvedValue({
+      ...demarcation,
+      id: 'demarcation-2',
     });
 
-    const result = await service.create(dto);
-
-    expect(result.id).toBe('demarcation-1');
-    expect(repositoryMock.findAll).toHaveBeenCalledTimes(1);
-    expect(repositoryMock.create).toHaveBeenCalledWith(dto);
+    await expect(service.createDemarcation(dto)).resolves.toMatchObject({
+      id: 'demarcation-2',
+    });
+    expect(geometry.overlap).toHaveBeenCalledWith(
+      demarcation.coordinates,
+      dto.coordinates,
+    );
+    expect(repository.create).toHaveBeenCalledWith(dto);
   });
 
-  it('should throw ConflictException when there is overlap', async () => {
-    const dto = {
-      name: 'New Area',
-      coordinates: [
-        { lat: 1, lng: 1 },
-        { lat: 2, lng: 2 },
-        { lat: 3, lng: 3 },
-      ],
-    };
+  it('rejects creation when an overlap is found', async () => {
+    repository.findAll.mockResolvedValue([demarcation]);
+    geometry.overlap.mockReturnValue(true);
 
-    repositoryMock.findAll.mockResolvedValue([
-      {
-        id: 'existing-1',
-        name: 'Existing Area',
-        coordinates: [
-          { lat: 1, lng: 1 },
-          { lat: 2, lng: 2 },
-          { lat: 3, lng: 3 },
-        ],
-        createdAt: new Date(),
-      },
-    ]);
+    await expect(service.createDemarcation(dto)).rejects.toThrow(
+      'Demarcation overlaps with existing ones',
+    );
+    expect(repository.create).not.toHaveBeenCalled();
+  });
 
-    geometryServiceMock.overlaps.mockReturnValue(true);
+  it('gets a demarcation by id', async () => {
+    repository.findById.mockResolvedValue(demarcation);
 
-    await expect(service.create(dto)).rejects.toThrow(ConflictException);
+    await expect(service.getDemarcationById(demarcation.id)).resolves.toBe(
+      demarcation,
+    );
+    expect(repository.findById).toHaveBeenCalledWith(demarcation.id);
+  });
 
-    expect(repositoryMock.create).not.toHaveBeenCalled();
+  it('lists all demarcations', async () => {
+    repository.findAll.mockResolvedValue([demarcation]);
+
+    await expect(service.getAllDemarcations()).resolves.toEqual([demarcation]);
   });
 });
